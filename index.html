@@ -758,6 +758,38 @@ FROM ranked
 WHERE rnk = 1;</code></pre>
       </div></figure>
     </div>
+
+    <div class="trap">
+      <h3><span class="n">A9</span>DISTINCT is not an aggregate function</h3>
+      <p><code>DISTINCT</code> removes duplicate rows. It doesn't summarise a group, so it can't sit next to other columns in a grouped <code>SELECT</code>. To count or combine the unique values inside each group, put it inside an aggregate: <code>COUNT(DISTINCT col)</code>, <code>STRING_AGG(DISTINCT col, ', ')</code> or <code>SUM(DISTINCT col)</code>.</p>
+      <dl class="qa"><dt>Ask</dt><dd>How many different customers ordered in each city?</dd>
+      <dt>Trap</dt><dd>Writing <code>DISTINCT</code> like a column fails, and <code>SELECT DISTINCT ... COUNT(customer)</code> runs but still counts orders: Asha ordered twice in Pune, so she is counted twice.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">ERROR: syntax error at or near "DISTINCT"</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT city, DISTINCT customer
+FROM orders
+GROUP BY city;</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">runs, but counts orders (Leeds 3, Pune 3)</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- DISTINCT here only de-dupes the output rows
+SELECT DISTINCT city, COUNT(customer) AS customers
+FROM orders
+GROUP BY city;</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">DISTINCT inside the aggregate</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT city,
+       COUNT(*)                            AS orders,
+       COUNT(DISTINCT customer)            AS customers,
+       STRING_AGG(DISTINCT customer, ', ') AS names
+FROM orders
+GROUP BY city;
+-- Leeds: 3 orders, 2 customers, 'Ben, Eli'
+-- Pune:  3 orders, 2 customers, 'Asha, Chen'</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Read <code>SELECT DISTINCT</code> as "drop duplicate result rows", which happens after grouping. Read <code>COUNT(DISTINCT x)</code> as "count the different values of x in each group". Watch <code>SUM(DISTINCT amount)</code>: two different orders of 32.00 add up to 32, not 64.</p></div>
+    </div>
   </section>
 
   <!-- ============ NULLS ============ -->
@@ -1069,6 +1101,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
       <div class="cheat"><b>NULL is unknown</b>Use IS NULL, IS DISTINCT FROM, and NOT EXISTS rather than NOT IN.</div>
       <div class="cheat"><b>COUNT gives 0, MAX gives NULL</b>Wrap SUM, MAX and AVG in COALESCE after a LEFT JOIN.</div>
       <div class="cheat"><b>COUNT(*) counts rows</b>COUNT(column) counts only filled-in values. AVG, MIN and MAX skip NULL too.</div>
+      <div class="cheat"><b>DISTINCT goes inside</b>Per group, write COUNT(DISTINCT col). DISTINCT on its own is not an aggregate.</div>
       <div class="cheat"><b>Half-open date ranges</b>Use &gt;= start AND &lt; next start. BETWEEN on timestamps loses the last day.</div>
       <div class="cheat"><b>Keep columns bare</b>Functions on a filtered column block the index. Rewrite or index the expression.</div>
       <div class="cheat"><b>Duplicates mean fan-out</b>Fix the join, often with EXISTS, before reaching for DISTINCT.</div>

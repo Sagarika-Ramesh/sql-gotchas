@@ -23,7 +23,7 @@ There are no assets or build step. Edit `index.html` directly.
 2. **Sections**, each `<section id="...">` with a `.kicker` (handwritten label), an `h2`, prose, then
    content. Current order:
    `#rows-vs-days` LEAD vs self-join · `#self-joins` · `#run-order` (logical query order diagram) ·
-   `#joins` Join traps (J1–J5) · `#aggregates` (A1–A8) · `#nulls` (N1–N4) ·
+   `#joins` Join traps (J1–J5) · `#aggregates` (A1–A9) · `#nulls` (N1–N4) ·
    `#strings-dates` (S1–S4) · `#subqueries` (Q1–Q3) · `#performance` (P1–P3) ·
    `#before` Before you write a line · `#postgres` Postgres pocket tools · `#cheatsheet`.
 3. **Trap blocks** inside a section: `div.trap` with
