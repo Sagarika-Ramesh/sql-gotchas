@@ -984,6 +984,43 @@ FROM customers c
 WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id);</code></pre>
       </div></figure>
     </div>
+
+    <div class="trap">
+      <h3><span class="n">Q4</span>AND runs before OR: add parentheses</h3>
+      <p>When you combine <code>OR</code> with <code>AND</code>, wrap the alternatives in parentheses. Without them, <code>AND</code> is evaluated first, the same way multiplication comes before addition. Postgres reads <code>a OR b AND c</code> as <code>a OR (b AND c)</code>.</p>
+      <dl class="qa"><dt>Ask</dt><dd>Paid orders from Pune or Leeds.</dd>
+      <dt>Trap</dt><dd>The <code>AND status = 'paid'</code> sticks to Leeds only, so every Pune order comes back, refunded and pending ones included.</dd></dl>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>order</th><th>city</th><th>status</th><th>Without ( )</th><th>With ( )</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">1</td><td>Pune</td><td>paid</td><td><span class="pill yes">kept</span></td><td><span class="pill yes">kept</span></td></tr>
+            <tr><td class="mono">2</td><td>Pune</td><td>refunded</td><td><span class="pill unk">kept (wrong)</span></td><td><span class="pill no">dropped</span></td></tr>
+            <tr><td class="mono">3</td><td>Leeds</td><td>paid</td><td><span class="pill yes">kept</span></td><td><span class="pill yes">kept</span></td></tr>
+            <tr><td class="mono">4</td><td>Leeds</td><td>pending</td><td><span class="pill no">dropped</span></td><td><span class="pill no">dropped</span></td></tr>
+            <tr><td class="mono">5</td><td>Austin</td><td>paid</td><td><span class="pill no">dropped</span></td><td><span class="pill no">dropped</span></td></tr>
+            <tr><td class="mono">6</td><td>Pune</td><td>pending</td><td><span class="pill unk">kept (wrong)</span></td><td><span class="pill no">dropped</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">4 rows: orders 1, 2, 3, 6</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT order_id, city, status
+FROM orders
+WHERE city = 'Pune' OR city = 'Leeds' AND status = 'paid';
+-- read as: city = 'Pune' OR (city = 'Leeds' AND status = 'paid')</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">2 rows: orders 1 and 3</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT order_id, city, status
+FROM orders
+WHERE (city = 'Pune' OR city = 'Leeds') AND status = 'paid';
+
+-- same result, harder to get wrong (see Q2)
+WHERE city IN ('Pune', 'Leeds') AND status = 'paid';</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Whenever a <code>WHERE</code> clause has both <code>AND</code> and <code>OR</code>, add parentheses even if you think the default order is what you want. The next person reading it won't have to work it out.</p></div>
+    </div>
   </section>
 
   <!-- ============ PERFORMANCE ============ -->
@@ -1102,6 +1139,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
       <div class="cheat"><b>COUNT gives 0, MAX gives NULL</b>Wrap SUM, MAX and AVG in COALESCE after a LEFT JOIN.</div>
       <div class="cheat"><b>COUNT(*) counts rows</b>COUNT(column) counts only filled-in values. AVG, MIN and MAX skip NULL too.</div>
       <div class="cheat"><b>DISTINCT goes inside</b>Per group, write COUNT(DISTINCT col). DISTINCT on its own is not an aggregate.</div>
+      <div class="cheat"><b>Bracket your ORs</b>AND runs before OR. Write (a OR b) AND c, or use IN.</div>
       <div class="cheat"><b>Half-open date ranges</b>Use &gt;= start AND &lt; next start. BETWEEN on timestamps loses the last day.</div>
       <div class="cheat"><b>Keep columns bare</b>Functions on a filtered column block the index. Rewrite or index the expression.</div>
       <div class="cheat"><b>Duplicates mean fan-out</b>Fix the join, often with EXISTS, before reaching for DISTINCT.</div>
