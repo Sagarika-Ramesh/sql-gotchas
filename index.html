@@ -996,6 +996,54 @@ WHERE order_date >= '2024-01-01' AND order_date &lt; '2024-02-01'</code></pre>
       </div></figure>
       <div class="callout"><span class="hand" aria-hidden="true">👉</span><p><code>WHERE DATE(order_date) = '2024-01-01'</code> gives the right answer, but wrapping the column in a function stops the database from using an index on it (see P2). The range version gives the same result and can use the index.</p></div>
     </div>
+
+    <div class="trap">
+      <h3><span class="n">S5</span>Integer division drops the fraction</h3>
+      <p>When both sides of <code>/</code> are integers, Postgres does integer division and throws the fractional part away. <code>COUNT(*)</code> and <code>SUM</code> of an integer column are integers too. Use decimal numbers to keep the fractional amount: make at least one side <code>numeric</code> <em>before</em> dividing.</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Expression</th><th>Result</th><th>Why</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">7 / 2</td><td class="mono">3</td><td><span class="pill no">integer ÷ integer</span></td></tr>
+            <tr><td class="mono">1 / 3</td><td class="mono">0</td><td><span class="pill no">fraction dropped</span></td></tr>
+            <tr><td class="mono">CAST(7 / 2 AS numeric)</td><td class="mono">3</td><td><span class="pill unk">cast too late</span></td></tr>
+            <tr><td class="mono">7::numeric / 2</td><td class="mono">3.5000000000000000</td><td><span class="pill yes">decimal first</span></td></tr>
+            <tr><td class="mono">7.0 / 2</td><td class="mono">3.5000000000000000</td><td><span class="pill yes">decimal literal</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <dl class="qa"><dt>Ask</dt><dd>What share of visitors bought something each day?</dd>
+      <dt>Trap</dt><dd><code>buyers</code> and <code>visitors</code> are integers, so 3 buyers out of 40 visitors gives a rate of 0, not 0.075.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">every rate is 0 or 1</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT day, buyers / visitors AS rate
+FROM visits;
+-- 2024-03-01  0   (3 of 40)
+-- 2024-03-02  0   (5 of 25)
+-- 2024-03-03  1   (8 of 8)
+
+-- casting the answer is too late
+SELECT day, (buyers / visitors)::numeric AS rate
+FROM visits;
+-- still 0, 0, 1</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">make one side decimal before dividing</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT day,
+       ROUND(buyers::numeric / visitors, 3) AS rate,
+       ROUND(100.0 * buyers / visitors, 1)  AS pct
+FROM visits;
+-- 2024-03-01  0.075    7.5
+-- 2024-03-02  0.200   20.0
+-- 2024-03-03  1.000  100.0
+
+-- same trap with totals: SUM(int) is an integer
+SELECT ROUND(SUM(buyers)::numeric / SUM(visitors), 3)
+FROM visits;
+-- 0.219   (SUM(buyers) / SUM(visitors) gives 0)</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Prefer <code>numeric</code> over <code>float</code> for rates and money. In Postgres <code>ROUND(buyers::float / visitors, 3)</code> fails with "function round(double precision, integer) does not exist", because the two-argument <code>ROUND</code> only takes <code>numeric</code>. <code>100.0 * a / b</code> works because the multiplication runs first and turns the left side into a decimal.</p></div>
+    </div>
   </section>
 
   <!-- ============ SUBQUERIES ============ -->
@@ -1234,6 +1282,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
       <div class="cheat"><b>COUNT(*) counts rows</b>COUNT(column) counts only filled-in values. AVG, MIN and MAX skip NULL too.</div>
       <div class="cheat"><b>DISTINCT goes inside</b>Per group, write COUNT(DISTINCT col). DISTINCT on its own is not an aggregate.</div>
       <div class="cheat"><b>DISTINCT keeps pairs</b>SELECT DISTINCT a, b gives one row per (a, b) pair. For one row per a, use GROUP BY a or DISTINCT ON (a).</div>
+      <div class="cheat"><b>Decimal before dividing</b>int / int drops the fraction. Write a::numeric / b or 100.0 * a / b, not CAST(a / b AS numeric).</div>
       <div class="cheat"><b>Bracket your ORs</b>AND runs before OR. Write (a OR b) AND c, or use IN.</div>
       <div class="cheat"><b>NOT keeps NULL out</b>NOT unknown is still unknown. Add OR col IS NULL if those rows belong.</div>
       <div class="cheat"><b>Half-open date ranges</b>Use &gt;= start AND &lt; next start. BETWEEN on timestamps loses the last day.</div>
