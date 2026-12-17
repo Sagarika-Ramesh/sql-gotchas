@@ -790,6 +790,59 @@ GROUP BY city;
       </div></figure>
       <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Read <code>SELECT DISTINCT</code> as "drop duplicate result rows", which happens after grouping. Read <code>COUNT(DISTINCT x)</code> as "count the different values of x in each group". Watch <code>SUM(DISTINCT amount)</code>: two different orders of 32.00 add up to 32, not 64.</p></div>
     </div>
+
+    <div class="trap">
+      <h3><span class="n">A10</span>DISTINCT on two columns keeps pairs</h3>
+      <p><code>DISTINCT</code> applies to the whole row, not to the first column. With two columns it keeps each unique <em>pair</em>, so a viewer appears once for every device they used.</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>views (6 rows)</th><th><code>DISTINCT viewer, device</code></th><th>Rows for this viewer</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">Asha · phone ×2, laptop ×1</td><td class="mono">(Asha, phone), (Asha, laptop)</td><td><span class="pill unk">2 (surprise)</span></td></tr>
+            <tr><td class="mono">Ben · tv ×2</td><td class="mono">(Ben, tv)</td><td><span class="pill yes">1</span></td></tr>
+            <tr><td class="mono">Chen · phone ×1</td><td class="mono">(Chen, phone)</td><td><span class="pill yes">1</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <dl class="qa"><dt>Ask</dt><dd>How many different people watched?</dd>
+      <dt>Trap</dt><dd>Adding <code>device</code> to the <code>DISTINCT</code> list "just to see it" turns 3 viewers into 4 rows, because Asha used two devices.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">4 rows: Asha appears twice</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT DISTINCT viewer, device
+FROM views;
+-- Asha laptop, Asha phone, Ben tv, Chen phone
+
+-- so this counts pairs, not people
+SELECT COUNT(*) AS viewers
+FROM (SELECT DISTINCT viewer, device
+      FROM views) t;
+-- 4</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">DISTINCT only the column you mean</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT COUNT(DISTINCT viewer)           AS viewers,
+       COUNT(DISTINCT (viewer, device)) AS pairs
+FROM views;
+-- viewers 3, pairs 4
+
+-- one row per viewer, with a device count
+SELECT viewer,
+       COUNT(DISTINCT device) AS devices
+FROM views
+GROUP BY viewer;
+-- Asha 2, Ben 1, Chen 1</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag note">Choose</span><span class="label">one row per viewer, keep one device</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- Postgres: DISTINCT ON keeps the first row
+-- per viewer in ORDER BY order
+SELECT DISTINCT ON (viewer) viewer, device
+FROM views
+ORDER BY viewer, id DESC;
+-- latest device: Asha laptop, Ben tv, Chen phone</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Before writing <code>SELECT DISTINCT a, b</code>, say the grain out loud: "one row per <em>a and b</em>". If you meant one row per <code>a</code>, either group by <code>a</code> and aggregate <code>b</code>, or use <code>DISTINCT ON (a)</code> with an <code>ORDER BY</code> that picks which <code>b</code> to keep.</p></div>
+    </div>
   </section>
 
   <!-- ============ NULLS ============ -->
@@ -1180,6 +1233,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
       <div class="cheat"><b>COUNT gives 0, MAX gives NULL</b>Wrap SUM, MAX and AVG in COALESCE after a LEFT JOIN.</div>
       <div class="cheat"><b>COUNT(*) counts rows</b>COUNT(column) counts only filled-in values. AVG, MIN and MAX skip NULL too.</div>
       <div class="cheat"><b>DISTINCT goes inside</b>Per group, write COUNT(DISTINCT col). DISTINCT on its own is not an aggregate.</div>
+      <div class="cheat"><b>DISTINCT keeps pairs</b>SELECT DISTINCT a, b gives one row per (a, b) pair. For one row per a, use GROUP BY a or DISTINCT ON (a).</div>
       <div class="cheat"><b>Bracket your ORs</b>AND runs before OR. Write (a OR b) AND c, or use IN.</div>
       <div class="cheat"><b>NOT keeps NULL out</b>NOT unknown is still unknown. Add OR col IS NULL if those rows belong.</div>
       <div class="cheat"><b>Half-open date ranges</b>Use &gt;= start AND &lt; next start. BETWEEN on timestamps loses the last day.</div>
