@@ -1079,6 +1079,58 @@ FROM visits;
       </div></figure>
       <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Prefer <code>numeric</code> over <code>float</code> for rates and money. In Postgres <code>ROUND(buyers::float / visitors, 3)</code> fails with "function round(double precision, integer) does not exist", because the two-argument <code>ROUND</code> only takes <code>numeric</code>. <code>100.0 * a / b</code> works because the multiplication runs first and turns the left side into a decimal.</p></div>
     </div>
+
+    <div class="trap">
+      <h3><span class="n">S6</span>Divide by zero: wrap the denominator in NULLIF</h3>
+      <p>One row with a zero denominator makes the whole query fail with <code>division by zero</code>. <code>NULLIF(value, 0)</code> returns NULL when the value is zero, and anything divided by NULL is NULL. Use it in a denominator to leave an undefined ratio as NULL. Multiplying by <code>100.0</code> gives a percentage and keeps the fractions (see S5).</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>visitors</th><th><code>NULLIF(visitors, 0)</code></th><th><code>100.0 * buyers / ...</code></th></tr></thead>
+          <tbody>
+            <tr><td class="mono">40</td><td class="mono">40</td><td><span class="pill yes">7.5</span></td></tr>
+            <tr><td class="mono">25</td><td class="mono">25</td><td><span class="pill yes">20.0</span></td></tr>
+            <tr><td class="mono">0</td><td class="mono">NULL</td><td><span class="pill unk">NULL, not an error</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <dl class="qa"><dt>Ask</dt><dd>What percentage of visitors bought something each day? The site was down on 3 March, so that day had 0 visitors.</dd>
+      <dt>Trap</dt><dd>The 0-visitor day doesn't just give a bad row: the whole query errors and returns nothing.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">ERROR: division by zero</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT day,
+       ROUND(100.0 * buyers / visitors, 1) AS pct
+FROM visits;</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">NULLIF in the denominator</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT day,
+       ROUND(100.0 * buyers / NULLIF(visitors, 0), 1) AS pct
+FROM visits;
+-- 2024-03-01   7.5
+-- 2024-03-02  20.0
+-- 2024-03-03  NULL   (no visitors: rate undefined)</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag note">Choose</span><span class="label">NULL or 0 changes the average</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- AVG skips the NULL day: (7.5 + 20.0) / 2
+SELECT ROUND(AVG(100.0 * buyers
+                 / NULLIF(visitors, 0)), 1)
+FROM visits;
+-- 13.8
+
+-- COALESCE to 0 counts it as a 0% day
+SELECT ROUND(AVG(COALESCE(100.0 * buyers
+                 / NULLIF(visitors, 0), 0)), 1)
+FROM visits;
+-- 9.2
+
+-- 100 (not 100.0) is integer maths again
+SELECT day, ROUND(100 * buyers / NULLIF(visitors, 0), 1)
+FROM visits;
+-- 7.0 on 1 March, not 7.5</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Keep the undefined ratio as NULL by default: "no visitors" is not the same as "0% bought". Only <code>COALESCE</code> it to 0 when the report really means zero, and remember that <code>AVG</code> skips NULLs (see N4).</p></div>
+    </div>
   </section>
 
   <!-- ============ SUBQUERIES ============ -->
@@ -1319,6 +1371,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
       <div class="cheat"><b>DISTINCT keeps pairs</b>SELECT DISTINCT a, b gives one row per (a, b) pair. For one row per a, use GROUP BY a or DISTINCT ON (a).</div>
       <div class="cheat"><b>HAVING COUNT(*), not the alias</b>MySQL accepts HAVING on an alias; Postgres doesn't. Repeat the aggregate so it runs in both.</div>
       <div class="cheat"><b>Decimal before dividing</b>int / int drops the fraction. Write a::numeric / b or 100.0 * a / b, not CAST(a / b AS numeric).</div>
+      <div class="cheat"><b>NULLIF the denominator</b>a / NULLIF(b, 0) gives NULL instead of a division-by-zero error. Use 100.0 * a / NULLIF(b, 0) for a percentage.</div>
       <div class="cheat"><b>Bracket your ORs</b>AND runs before OR. Write (a OR b) AND c, or use IN.</div>
       <div class="cheat"><b>NOT keeps NULL out</b>NOT unknown is still unknown. Add OR col IS NULL if those rows belong.</div>
       <div class="cheat"><b>Half-open date ranges</b>Use &gt;= start AND &lt; next start. BETWEEN on timestamps loses the last day.</div>
