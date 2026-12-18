@@ -594,6 +594,103 @@ SELECT c.customer_id
 FROM customers c
 WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id);</code></pre>
       </div></figure>
+
+      <p><strong>"Never did X <em>of a certain kind</em>"</strong> is the same anti-join, but now the match is a particular combination: this user <em>and</em> a photo. Each clause has one job:</p>
+      <ul class="plain">
+        <li><code>ON u.user_id = p.creator_id AND p.format = 'photo'</code> decides what counts as a match. Only photo posts can attach to a user; reels are ignored, not dropped with the user.</li>
+        <li><code>WHERE p.post_id IS NULL</code> then keeps the users that nothing attached to: the ones with no photo, whether they posted reels or nothing at all.</li>
+      </ul>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>user</th><th>posts</th><th>Any photo?</th><th>"Never posted a photo"</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">@asha</td><td class="mono">1 photo, 1 reel</td><td>yes</td><td><span class="pill no">out</span></td></tr>
+            <tr><td class="mono">@ben</td><td class="mono">2 reels</td><td>no</td><td><span class="pill yes">in</span></td></tr>
+            <tr><td class="mono">@chen</td><td class="mono">nothing</td><td>no</td><td><span class="pill yes">in</span></td></tr>
+            <tr><td class="mono">@dee</td><td class="mono">1 photo (2023)</td><td>yes</td><td><span class="pill no">out</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <dl class="qa"><dt>Ask</dt><dd>Which users have never posted a photo? Send them a "try a photo" nudge.</dd>
+      <dt>Trap</dt><dd>Four natural-looking versions each give a different wrong list. The right answer is @ben and @chen.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">@ben, @chen</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT u.handle
+FROM users u
+LEFT JOIN posts p
+  ON u.user_id = p.creator_id
+ AND p.format = 'photo'      -- what counts as a match
+WHERE p.post_id IS NULL;     -- keep users with no match</code></pre>
+      </div></figure>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Variation</th><th>Returns</th><th>Problem</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">1. filter in WHERE</td><td class="mono">nothing</td><td><span class="pill no">contradiction</span></td></tr>
+            <tr><td class="mono">2. format &lt;&gt; 'photo'</td><td class="mono">@asha, @ben</td><td><span class="pill no">wrong question</span></td></tr>
+            <tr><td class="mono">3. no format filter</td><td class="mono">@chen</td><td><span class="pill no">too strict</span></td></tr>
+            <tr><td class="mono">4. caption IS NULL</td><td class="mono">@asha, @ben, @chen</td><td><span class="pill unk">nullable column</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">four ways to get the wrong list</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- 1. filter in WHERE: 0 rows
+--    a row can't be a photo AND have no post
+LEFT JOIN posts p ON u.user_id = p.creator_id
+WHERE p.format = 'photo' AND p.post_id IS NULL
+
+-- 2. "not a photo": @asha, @ben
+--    asks "posted a non-photo"; @asha did post
+--    a photo, and @chen (no posts) is lost
+JOIN posts p ON u.user_id = p.creator_id
+WHERE p.format &lt;&gt; 'photo'
+
+-- 3. no format filter: @chen only
+--    asks "never posted anything"; misses @ben
+LEFT JOIN posts p ON u.user_id = p.creator_id
+WHERE p.post_id IS NULL
+
+-- 4. IS NULL on a nullable column:
+--    @asha, @ben, @chen
+--    @asha's photo matched but has no caption
+LEFT JOIN posts p
+  ON u.user_id = p.creator_id AND p.format = 'photo'
+WHERE p.caption IS NULL</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Pattern</span><span class="label">same idea, more conditions, or NOT EXISTS</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- every condition that defines "a match" goes in ON
+-- no photo in 2024: @ben, @chen, @dee
+SELECT u.handle
+FROM users u
+LEFT JOIN posts p
+  ON u.user_id = p.creator_id
+ AND p.format = 'photo'
+ AND p.posted_on >= '2024-01-01'
+ AND p.posted_on &lt;  '2025-01-01'
+WHERE p.post_id IS NULL;
+
+-- the same check as NOT EXISTS: @ben, @chen
+SELECT u.handle
+FROM users u
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM posts p
+  WHERE p.creator_id = u.user_id
+    AND p.format = 'photo'
+);
+
+-- or keep everyone and show the count
+-- @asha 1, @ben 0, @chen 0, @dee 1
+SELECT u.handle, COUNT(p.post_id) AS photos
+FROM users u
+LEFT JOIN posts p
+  ON u.user_id = p.creator_id
+ AND p.format = 'photo'
+GROUP BY u.handle;</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Read it as two steps. <code>ON</code>: "what would count as doing X?" Put <em>every</em> part of that definition there (type, date range, status). <code>WHERE</code>: "keep the ones where nothing matched", tested on a column that is never NULL in a real match, such as the primary key. Before trusting the list, spot-check one user from each group: did both kinds, did the other kind only, did nothing.</p></div>
     </div>
 
     <div class="trap">
@@ -1416,6 +1513,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
     <div class="cheats">
       <div class="cheat"><b>Rows ≠ days</b>LEAD/LAG count rows. For calendar offsets, join on the date or fill the gaps first.</div>
       <div class="cheat"><b>LEFT JOIN filters go in ON</b>A right-table filter in WHERE turns the join into an INNER JOIN.</div>
+      <div class="cheat"><b>"Never did X": ON defines X</b>Put every part of X in ON, then WHERE key IS NULL. Test the primary key, not a nullable column.</div>
       <div class="cheat"><b>WHERE → rows, HAVING → groups</b>WHERE can't see aggregates, aliases or window results.</div>
       <div class="cheat"><b>NULL is unknown</b>Use IS NULL, IS DISTINCT FROM, and NOT EXISTS rather than NOT IN.</div>
       <div class="cheat"><b>COUNT gives 0, MAX gives NULL</b>Wrap SUM, MAX and AVG in COALESCE after a LEFT JOIN.</div>
