@@ -690,6 +690,55 @@ LEFT JOIN posts p
  AND p.format = 'photo'
 GROUP BY u.handle;</code></pre>
       </div></figure>
+      <p><strong>Why not the long way?</strong> The usual first attempt is to build the group first (a CTE with <code>DISTINCT</code>, or <code>GROUP BY</code> with a count) and then look for who is missing from it. That works on clean data, but it takes more steps and has two places to go wrong. The anti-join does the same job in one pass.</p>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag note">Compare</span><span class="label">the long ways: same answer on clean data</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- A. build the group, then find who's missing
+WITH photo_users AS (
+  SELECT DISTINCT creator_id
+  FROM posts
+  WHERE format = 'photo'
+)
+SELECT u.handle
+FROM users u
+LEFT JOIN photo_users pu
+  ON pu.creator_id = u.user_id
+WHERE pu.creator_id IS NULL;
+-- @ben, @chen
+
+-- B. group every user, keep zero-photo groups
+SELECT u.handle
+FROM users u
+LEFT JOIN posts p ON p.creator_id = u.user_id
+GROUP BY u.handle
+HAVING COUNT(*) FILTER (WHERE p.format = 'photo') = 0;
+-- @ben, @chen</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">where the long ways break</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- grouping posts alone: @chen has no posts,
+-- so he has no group and can't be "0 photos"
+SELECT creator_id
+FROM posts
+GROUP BY creator_id
+HAVING COUNT(*) FILTER (WHERE format = 'photo') = 0;
+-- only creator 2 (@ben)
+
+-- NOT IN against the CTE, after one imported
+-- photo arrives with creator_id NULL
+WITH photo_users AS (
+  SELECT DISTINCT creator_id
+  FROM posts
+  WHERE format = 'photo'
+)
+SELECT u.handle
+FROM users u
+WHERE u.user_id NOT IN (SELECT creator_id
+                        FROM photo_users);
+-- 0 rows (see N2)
+
+-- the anti-join on the same data: @ben, @chen</code></pre>
+      </div></figure>
       <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Read it as two steps. <code>ON</code>: "what would count as doing X?" Put <em>every</em> part of that definition there (type, date range, status). <code>WHERE</code>: "keep the ones where nothing matched", tested on a column that is never NULL in a real match, such as the primary key. Before trusting the list, spot-check one user from each group: did both kinds, did the other kind only, did nothing.</p></div>
     </div>
 
