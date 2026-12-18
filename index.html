@@ -555,6 +555,27 @@ GROUP BY e.employee_id;
 -- Wrong: moving the filter to WHERE drops the employees with no queries
 -- WHERE q.query_starttime >= '2023-07-01'</code></pre>
       </div></figure>
+
+      <p>One more, with a filter on the right table's type. With <code>LEFT JOIN</code>, a condition in <code>ON</code> limits which right-hand rows match. A condition such as <code>p.format = 'reel'</code> in <code>WHERE</code> instead removes accounts with no matching reel. Keep it in <code>ON</code> when every account must remain.</p>
+      <dl class="qa"><dt>Ask</dt><dd>How many reels has each account posted? @ben has only photos and @chen hasn't posted.</dd>
+      <dt>Trap</dt><dd>@ben's photo row fails <code>format = 'reel'</code>, and @chen's NULL row gives unknown, so <code>WHERE</code> drops both.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">1 row: only @asha 2</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT a.handle, COUNT(p.post_id) AS reels
+FROM accounts a
+LEFT JOIN posts p ON p.account_id = a.account_id
+WHERE p.format = 'reel'
+GROUP BY a.handle;</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">every account stays: @asha 2, @ben 0, @chen 0</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT a.handle, COUNT(p.post_id) AS reels
+FROM accounts a
+LEFT JOIN posts p
+  ON p.account_id = a.account_id
+ AND p.format = 'reel'          -- limits which posts match
+GROUP BY a.handle;</code></pre>
+      </div></figure>
       <div class="callout"><span class="hand" aria-hidden="true">👉</span><p><code>MAX</code> needs <code>COALESCE</code> because it returns <code>NULL</code> when an employee has no matching rows. <code>COUNT(column)</code> already returns 0 for that case, so it doesn't need it. Filters on the <em>left</em> table still belong in <code>WHERE</code>. The rule applies only to the right side.</p></div>
     </div>
 
