@@ -764,6 +764,62 @@ FROM customers c
 WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id);</code></pre>
       </div></figure>
     </div>
+
+    <div class="trap">
+      <h3><span class="n">J6</span>CROSS JOIN has no ON: drop self-pairs in WHERE</h3>
+      <p><code>CROSS JOIN</code> pairs every row with every row, so it has no <code>ON</code> clause. Writing one is a syntax error. When a table is cross-joined with itself, each row is also paired with <em>itself</em>. Use a <code>WHERE</code> condition such as <code>u1.user_id &lt;&gt; u2.user_id</code> to remove those self-pairs.</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>4 users × 4 users</th><th>Rows</th><th>Contains</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">no WHERE</td><td class="mono">16</td><td><span class="pill no">4 self-pairs</span></td></tr>
+            <tr><td class="mono">WHERE u1.id &lt;&gt; u2.id</td><td class="mono">12</td><td><span class="pill unk">each pair twice</span></td></tr>
+            <tr><td class="mono">WHERE u1.id &lt; u2.id</td><td class="mono">6</td><td><span class="pill yes">each pair once</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <dl class="qa"><dt>Ask</dt><dd>List every possible pair of users, for example to compare them or suggest who should follow whom.</dd>
+      <dt>Trap</dt><dd>Without a filter, @asha is paired with @asha. Adding <code>ON</code> to a <code>CROSS JOIN</code> doesn't fix it: Postgres rejects the query.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">16 rows, or a syntax error</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- 16 rows, including @asha–@asha, @ben–@ben, ...
+SELECT u1.handle, u2.handle
+FROM users AS u1
+CROSS JOIN users AS u2;
+
+-- ERROR: syntax error at or near "ON"
+SELECT u1.handle, u2.handle
+FROM users AS u1
+CROSS JOIN users AS u2 ON u1.user_id &lt;&gt; u2.user_id;</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">filter self-pairs in WHERE</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- ordered pairs, no self-pairs: 12 rows
+SELECT u1.handle, u2.handle
+FROM users AS u1
+CROSS JOIN users AS u2
+WHERE u1.user_id &lt;&gt; u2.user_id;
+
+-- each pair once: 6 rows
+-- @asha–@ben, @asha–@chen, @asha–@dee,
+-- @ben–@chen, @ben–@dee, @chen–@dee
+SELECT u1.handle, u2.handle
+FROM users AS u1
+CROSS JOIN users AS u2
+WHERE u1.user_id &lt; u2.user_id;</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag note">Choose</span><span class="label">pairs that share a city</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- without the id filter: 8 rows, 4 of them self-pairs
+-- with it: @ben–@dee (Leeds), @asha–@chen (Pune)
+SELECT u1.handle, u2.handle, u1.city
+FROM users AS u1
+CROSS JOIN users AS u2
+WHERE u1.city = u2.city
+  AND u1.user_id &lt; u2.user_id;</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Use <code>&lt;&gt;</code> when order matters ("A follows B" is different from "B follows A") and <code>&lt;</code> when it doesn't (see "Pairs that share something" in the self-joins section). <code>JOIN users u2 ON u1.user_id &lt;&gt; u2.user_id</code> returns the same 12 rows. With <code>CROSS JOIN</code>, the condition simply moves to <code>WHERE</code>.</p></div>
+    </div>
   </section>
 
   <!-- ============ AGGREGATES ============ -->
@@ -1562,6 +1618,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
     <div class="cheats">
       <div class="cheat"><b>Rows ≠ days</b>LEAD/LAG count rows. For calendar offsets, join on the date or fill the gaps first.</div>
       <div class="cheat"><b>LEFT JOIN filters go in ON</b>A right-table filter in WHERE turns the join into an INNER JOIN.</div>
+      <div class="cheat"><b>CROSS JOIN filters go in WHERE</b>CROSS JOIN has no ON. In a self cross join, add WHERE u1.id &lt;&gt; u2.id (or &lt; for each pair once).</div>
       <div class="cheat"><b>"Never did X": ON defines X</b>Put every part of X in ON, then WHERE key IS NULL. Test the primary key, not a nullable column.</div>
       <div class="cheat"><b>WHERE → rows, HAVING → groups</b>WHERE can't see aggregates, aliases or window results.</div>
       <div class="cheat"><b>NULL is unknown</b>Use IS NULL, IS DISTINCT FROM, and NOT EXISTS rather than NOT IN.</div>
