@@ -24,7 +24,7 @@ There are no assets or build step. Edit `index.html` directly.
    content. Current order:
    `#rows-vs-days` LEAD vs self-join · `#self-joins` · `#run-order` (logical query order diagram) ·
    `#joins` Join traps (J1–J6) · `#aggregates` (A1–A11) · `#nulls` (N1–N5) ·
-   `#strings-dates` (S1–S6) · `#subqueries` (Q1–Q5) · `#performance` (P1–P3) ·
+   `#strings-dates` (S1–S6) · `#subqueries` (Q1–Q6) · `#performance` (P1–P3) ·
    `#before` Before you write a line · `#postgres` Postgres pocket tools · `#cheatsheet`.
 3. **Trap blocks** inside a section: `div.trap` with
    `<h3><span class="n">J6</span>Title</h3>`, an optional `dl.qa` (`Ask` / `Trap` rows), then code

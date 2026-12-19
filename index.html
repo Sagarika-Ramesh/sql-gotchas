@@ -1505,6 +1505,122 @@ WHERE status NOT IN ('refunded', 'cancelled') OR status IS NULL;</code></pre>
       </div></figure>
       <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Every time you write <code>NOT</code>, <code>!=</code> or <code>NOT IN</code>, ask "what about NULL?" and add <code>OR col IS NULL</code> if those rows belong in the result (see N1 and N2).</p></div>
     </div>
+
+    <div class="trap">
+      <h3><span class="n">Q6</span>Compare two groups: filter each side first, then FULL OUTER JOIN</h3>
+      <p>To line up two groups from the same table (US users and paid users), build each group in its own subquery, then <code>FULL OUTER JOIN</code> them on the id. Every user in either group appears once: a match fills both columns, and a user in only one group gets <code>NULL</code> on the other side. The filters must sit <em>inside</em> the subqueries. Put them in <code>WHERE</code> or <code>ON</code> of a plain self-join instead and the outer join stops doing its job.</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>user</th><th>country, channel</th><th>us_user_id</th><th>paid_user_id</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">1</td><td class="mono">US, paid</td><td class="mono">1</td><td class="mono">1</td></tr>
+            <tr><td class="mono">2</td><td class="mono">US, organic</td><td class="mono">2</td><td class="mono">NULL</td></tr>
+            <tr><td class="mono">3</td><td class="mono">UK, paid</td><td class="mono">NULL</td><td class="mono">3</td></tr>
+            <tr><td class="mono">4</td><td class="mono">UK, organic</td><td colspan="2"><span class="pill no">in neither: not listed</span></td></tr>
+            <tr><td class="mono">5</td><td class="mono">US, paid</td><td class="mono">5</td><td class="mono">5</td></tr>
+            <tr><td class="mono">6</td><td class="mono">IN, referral</td><td colspan="2"><span class="pill no">in neither: not listed</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <dl class="qa"><dt>Ask</dt><dd>Line up US users against paid users: who is in both, who is US only, who is paid only?</dd>
+      <dt>Trap</dt><dd>Skipping the subqueries looks shorter, but filters in <code>WHERE</code> keep only users in both groups, and filters in <code>ON</code> list everyone, matched or not.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Pattern</span><span class="label">4 rows: 1–1, 2–NULL, NULL–3, 5–5</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT
+  a.user_id AS us_user_id,
+  b.user_id AS paid_user_id
+FROM (
+  SELECT user_id
+  FROM users
+  WHERE country = 'US'
+) AS a
+FULL OUTER JOIN (
+  SELECT user_id
+  FROM users
+  WHERE acquisition_channel = 'paid'
+) AS b
+  ON a.user_id = b.user_id;</code></pre>
+      </div></figure>
+
+      <p><strong>How to put two subqueries together.</strong> A subquery in <code>FROM</code> behaves like a temporary table, so you join two of them exactly as you would join two tables:</p>
+      <ul class="plain">
+        <li><strong>Make each one return the join key.</strong> Here both return <code>user_id</code>. Add any other columns you want to show.</li>
+        <li><strong>Wrap each in parentheses and give it an alias</strong> (<code>AS a</code>, <code>AS b</code>). Postgres 14 refuses a subquery without one: <code>subquery in FROM must have an alias</code>.</li>
+        <li><strong>Join the aliases with <code>ON</code></strong> and refer to columns as <code>a.user_id</code> and <code>b.user_id</code>. The subqueries' own table names aren't visible outside them.</li>
+        <li><strong>Pick the join type for the question</strong>, using the table below.</li>
+      </ul>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Join a to b</th><th>Rows</th><th>Answers</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">JOIN</td><td class="mono">1, 5</td><td><span class="pill yes">in both groups</span></td></tr>
+            <tr><td class="mono">LEFT JOIN</td><td class="mono">1, 2, 5</td><td><span class="pill yes">every US user, paid or not</span></td></tr>
+            <tr><td class="mono">FULL OUTER JOIN</td><td class="mono">1, 2, 3, 5</td><td><span class="pill yes">in either group</span></td></tr>
+            <tr><td class="mono">UNION ALL</td><td class="mono">6 rows</td><td><span class="pill unk">stacks, doesn't line up</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Pattern</span><span class="label">same join with named CTEs: easier to read</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">WITH us_users AS (
+  SELECT user_id FROM users WHERE country = 'US'
+),
+paid_users AS (
+  SELECT user_id FROM users WHERE acquisition_channel = 'paid'
+)
+SELECT a.user_id AS us_user_id,
+       b.user_id AS paid_user_id
+FROM us_users a
+FULL OUTER JOIN paid_users b
+  ON a.user_id = b.user_id;
+-- same 4 rows: 1–1, 2–NULL, NULL–3, 5–5</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">no subqueries: 2 rows, or 10</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- filters in WHERE: 2 rows (1–1, 5–5)
+-- a NULL side fails the test, so it's an INNER JOIN
+SELECT a.user_id AS us_user_id,
+       b.user_id AS paid_user_id
+FROM users a
+FULL OUTER JOIN users b ON a.user_id = b.user_id
+WHERE a.country = 'US'
+  AND b.acquisition_channel = 'paid';
+
+-- filters in ON: 10 rows
+-- unmatched rows are still kept from BOTH sides,
+-- so the UK and IN users appear twice, half-empty
+SELECT a.user_id AS us_user_id,
+       b.user_id AS paid_user_id
+FROM users a
+FULL OUTER JOIN users b
+  ON a.user_id = b.user_id
+ AND a.country = 'US'
+ AND b.acquisition_channel = 'paid';</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Pattern</span><span class="label">one id column, a segment, and counts</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- label each user (same a and b subqueries as above)
+SELECT COALESCE(a.user_id, b.user_id) AS user_id,
+       CASE
+         WHEN a.user_id IS NOT NULL
+          AND b.user_id IS NOT NULL THEN 'both'
+         WHEN a.user_id IS NOT NULL THEN 'US only'
+         ELSE 'paid only'
+       END AS segment
+FROM ...;
+-- 1 both, 2 US only, 3 paid only, 5 both
+
+-- or count each segment
+SELECT COUNT(*) FILTER (WHERE a.user_id IS NOT NULL
+                          AND b.user_id IS NOT NULL) AS both_,
+       COUNT(*) FILTER (WHERE b.user_id IS NULL) AS us_only,
+       COUNT(*) FILTER (WHERE a.user_id IS NULL) AS paid_only,
+       COUNT(*)                                  AS us_or_paid
+FROM ...;
+-- both 2, us_only 1, paid_only 1, us_or_paid 4</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>When both groups come from the <em>same</em> table, one pass works too: <code>WHERE country = 'US' OR acquisition_channel = 'paid'</code> with the same <code>CASE</code> gives the identical 4 users and segments. Reach for the two-subquery <code>FULL OUTER JOIN</code> when the groups come from different tables or different time periods, such as last month's buyers against this month's.</p></div>
+    </div>
   </section>
 
   <!-- ============ PERFORMANCE ============ -->
@@ -1632,6 +1748,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
       <div class="cheat"><b>NULLIF the denominator</b>a / NULLIF(b, 0) gives NULL instead of a division-by-zero error. Use 100.0 * a / NULLIF(b, 0) for a percentage.</div>
       <div class="cheat"><b>Bracket your ORs</b>AND runs before OR. Write (a OR b) AND c, or use IN.</div>
       <div class="cheat"><b>NOT keeps NULL out</b>NOT unknown is still unknown. Add OR col IS NULL if those rows belong.</div>
+      <div class="cheat"><b>Filter, then FULL JOIN</b>To compare two groups, filter each in a subquery, then FULL OUTER JOIN on the id. Filters after the join break it.</div>
       <div class="cheat"><b>Half-open date ranges</b>Use &gt;= start AND &lt; next start. BETWEEN on timestamps loses the last day.</div>
       <div class="cheat"><b>Keep columns bare</b>Functions on a filtered column block the index. Rewrite or index the expression.</div>
       <div class="cheat"><b>Duplicates mean fan-out</b>Fix the join, often with EXISTS, before reaching for DISTINCT.</div>
