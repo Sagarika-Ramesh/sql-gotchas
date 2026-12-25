@@ -23,7 +23,7 @@ There are no assets or build step. Edit `index.html` directly.
 2. **Sections**, each `<section id="...">` with a `.kicker` (handwritten label), an `h2`, prose, then
    content. Current order:
    `#rows-vs-days` LEAD vs self-join · `#self-joins` · `#run-order` (logical query order diagram) ·
-   `#joins` Join traps (J1–J6) · `#aggregates` (A1–A11) · `#nulls` (N1–N5) ·
+   `#joins` Join traps (J1–J7) · `#aggregates` (A1–A11) · `#nulls` (N1–N5) ·
    `#strings-dates` (S1–S6) · `#subqueries` (Q1–Q6) · `#performance` (P1–P3) ·
    `#before` Before you write a line · `#postgres` Postgres pocket tools · `#cheatsheet`.
 3. **Trap blocks** inside a section: `div.trap` with
@@ -58,7 +58,9 @@ There are no assets or build step. Edit `index.html` directly.
   **Bricolage Grotesque** for `h3`s and labels, **JetBrains Mono** for code.
 - The main title "SQL Gotchas, Illustrated" is **white** in dark mode (`color: var(--fg)`), near-black
   in light mode. The eyebrow and headings keep their colours.
-- Must work at 375px wide with no page-level horizontal scroll.
+- Must work at 375px wide with no page-level horizontal scroll. Check that
+  `document.documentElement.scrollWidth` is 375, not that it equals `innerWidth` (which grows with
+  the overflow).
 
 ## Writing rules
 

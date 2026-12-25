@@ -144,11 +144,11 @@ svg .rough { filter: url(#rough); }
 
 /* Pattern cards (self-joins) */
 .patterns { display: grid; gap: 1.4rem; }
-.pattern { display: grid; gap: 0.8rem; }
+.pattern { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; }
 .pattern h3 { margin: 0.6rem 0 0; }
 
 /* Trap blocks */
-.trap { display: grid; gap: 0.9rem; padding-top: 0.6rem; }
+.trap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; padding-top: 0.6rem; }
 .trap h3 { margin: 0; display: flex; gap: 0.6rem; align-items: baseline; }
 .trap h3 .n { font-family: var(--font-hand); font-weight: 700; color: var(--accent); font-size: 1.4rem; flex: none; }
 .qa { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 0.8rem; font-size: 1.02rem; }
@@ -177,6 +177,7 @@ footer .sign { font-family: var(--font-sign); font-weight: 700; font-size: 2rem;
 
 @media (max-width: 560px) {
   body { font-size: 1.05rem; }
+  :not(pre) > code { white-space: normal; overflow-wrap: anywhere; }
   .qa { grid-template-columns: 1fr; }
   .qa dt { padding-top: 0.4rem; }
 }
@@ -819,6 +820,86 @@ WHERE u1.city = u2.city
   AND u1.user_id &lt; u2.user_id;</code></pre>
       </div></figure>
       <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Use <code>&lt;&gt;</code> when order matters ("A follows B" is different from "B follows A") and <code>&lt;</code> when it doesn't (see "Pairs that share something" in the self-joins section). <code>JOIN users u2 ON u1.user_id &lt;&gt; u2.user_id</code> returns the same 12 rows. With <code>CROSS JOIN</code>, the condition simply moves to <code>WHERE</code>.</p></div>
+    </div>
+
+    <div class="trap">
+      <h3><span class="n">J7</span>Two counts, two CTEs: joins multiply duplicates</h3>
+      <p>A user has many posts and many followers. Join both tables in one query and every post is paired with every follower, so each row is repeated and both counts are inflated. Count each table in its own CTE first. Each CTE then returns one row per user, and joining them can't multiply anything.</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>@asha</th><th>Posts</th><th>Followers</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">real numbers</td><td class="mono">2</td><td class="mono">3</td><td><span class="pill yes">correct</span></td></tr>
+            <tr><td class="mono">one query</td><td class="mono">6</td><td class="mono">6</td><td><span class="pill no">2 × 3 rows</span></td></tr>
+            <tr><td class="mono">two CTEs</td><td class="mono">2</td><td class="mono">3</td><td><span class="pill yes">correct</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <dl class="qa"><dt>Ask</dt><dd>Show the post count and the follower count for user 1.</dd>
+      <dt>Trap</dt><dd>The wrong counts look believable, and they are only wrong for some users: those with at least one of each and several of either. A user with 1 post and 0 followers still looks right.</dd></dl>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">6 posts, 6 followers</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT u.user_id,
+       COUNT(p.post_id)     AS post_count,
+       COUNT(f.follower_id) AS follower_count
+FROM users u
+LEFT JOIN posts p   ON u.user_id = p.creator_id
+LEFT JOIN follows f ON u.user_id = f.followed_id
+WHERE u.user_id = 1
+GROUP BY u.user_id;</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">count separately, then join: 2 posts, 3 followers</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">WITH pcount AS (
+  SELECT u.user_id, COUNT(p.post_id) AS post_count
+  FROM users u
+  LEFT JOIN posts p ON u.user_id = p.creator_id
+  WHERE u.user_id = 1
+  GROUP BY u.user_id
+),
+fcount AS (
+  SELECT u.user_id, COUNT(f.follower_id) AS follower_count
+  FROM users u
+  LEFT JOIN follows f ON u.user_id = f.followed_id
+  WHERE u.user_id = 1
+  GROUP BY u.user_id
+)
+SELECT p.user_id, p.post_count, f.follower_count
+FROM pcount p
+JOIN fcount f ON p.user_id = f.user_id;</code></pre>
+      </div></figure>
+      <p><strong>Filter on the left table's id.</strong> Inside each CTE, write <code>WHERE u.user_id = 1</code>, not <code>WHERE p.creator_id = 1</code>. For a user with no posts, <code>creator_id</code> is <code>NULL</code>, so the filter drops them (see J2). User 2 has no posts:</p>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">0 rows instead of a count of 0</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT u.user_id, COUNT(p.post_id) AS post_count
+FROM users u
+LEFT JOIN posts p ON u.user_id = p.creator_id
+WHERE p.creator_id = 2      -- 0 rows: user 2 vanishes
+-- WHERE u.user_id = 2      -- 1 row: user 2, 0 posts
+GROUP BY u.user_id;</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Pattern</span><span class="label">every user at once</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">WITH pcount AS (
+  SELECT creator_id, COUNT(*) AS post_count
+  FROM posts
+  GROUP BY creator_id
+),
+fcount AS (
+  SELECT followed_id, COUNT(*) AS follower_count
+  FROM follows
+  GROUP BY followed_id
+)
+SELECT u.user_id,
+       COALESCE(p.post_count, 0)     AS post_count,
+       COALESCE(f.follower_count, 0) AS follower_count
+FROM users u
+LEFT JOIN pcount p ON p.creator_id = u.user_id
+LEFT JOIN fcount f ON f.followed_id = u.user_id;
+-- user 1: 2, 3 | user 2: 0, 1
+-- user 3: 1, 0 | user 4: 0, 0</code></pre>
+      </div></figure>
+      <div class="callout"><span class="hand" aria-hidden="true">👉</span><p><code>COALESCE(COUNT(x), 0)</code> is never needed, because <code>COUNT</code> already returns 0. You need <code>COALESCE</code> in the last query because there the <code>LEFT JOIN</code> to a finished count can find no row at all. <code>COUNT(DISTINCT p.post_id)</code> also repairs the one-query version, but it still builds all the multiplied rows first, and it can't rescue a <code>SUM</code>, such as total likes.</p></div>
     </div>
   </section>
 
@@ -1752,6 +1833,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
       <div class="cheat"><b>Half-open date ranges</b>Use &gt;= start AND &lt; next start. BETWEEN on timestamps loses the last day.</div>
       <div class="cheat"><b>Keep columns bare</b>Functions on a filtered column block the index. Rewrite or index the expression.</div>
       <div class="cheat"><b>Duplicates mean fan-out</b>Fix the join, often with EXISTS, before reaching for DISTINCT.</div>
+      <div class="cheat"><b>Two counts, two CTEs</b>Joining two one-to-many tables multiplies rows. Count each in its own CTE, then join the results.</div>
       <div class="cheat"><b>LIMIT needs ORDER BY</b>Otherwise "top N" is just N arbitrary rows.</div>
       <div class="cheat"><b>Name the tie rule</b>ROW_NUMBER, RANK or DENSE_RANK? Decide before ranking.</div>
       <div class="cheat"><b>CTEs for steps</b>Aggregate, then rank, then filter. Each step can be checked on its own.</div>
