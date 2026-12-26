@@ -1485,6 +1485,33 @@ SELECT ROUND(SUM(buyers)::numeric / SUM(visitors), 3)
 FROM visits;
 -- 0.219   (SUM(buyers) / SUM(visitors) gives 0)</code></pre>
       </div></figure>
+      <p><strong>Same numbers, wrong order: <code>a / b * 100.0</code>.</strong> <code>*</code> and <code>/</code> have equal priority, so SQL works from left to right. If the division comes first, the fraction is gone before <code>100.0</code> arrives, and multiplying can't bring it back.</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>3 of 40</th><th>Step 1</th><th>Step 2</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">3 / 40 * 100.0</td><td class="mono">3 / 40 = 0</td><td class="mono">0 * 100.0</td><td><span class="pill no">0.00</span></td></tr>
+            <tr><td class="mono">100.0 * 3 / 40</td><td class="mono">100.0 * 3 = 300.0</td><td class="mono">300.0 / 40</td><td><span class="pill yes">7.50</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag bad">Trap</span><span class="label">100.0 arrives too late</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">SELECT day,
+       ROUND(buyers / NULLIF(visitors, 0) * 100.0, 2) AS pct
+FROM visits;
+-- 2024-03-01    0.00   (should be 7.50)
+-- 2024-03-02    0.00   (should be 20.00)
+-- 2024-03-03  100.00   (8 of 8: right by luck)</code></pre>
+      </div></figure>
+      <figure class="code"><div class="code-inner">
+        <div class="code-head"><span class="tag good">Fix</span><span class="label">a decimal before the / runs: 7.50, 20.00, 100.00</span><button class="copy" type="button">copy</button></div>
+<pre><code class="sql">-- all three give the same answer
+ROUND(100.0 * buyers / NULLIF(visitors, 0), 2)
+ROUND(buyers * 100.0 / NULLIF(visitors, 0), 2)
+ROUND(buyers::numeric / NULLIF(visitors, 0) * 100.0, 2)</code></pre>
+      </div></figure>
+      <p>This isn't a rounding problem. Integer division cuts the decimals off and never rounds up: <code>99 / 100</code> gives 0, not 1. <code>ROUND</code> runs last, so it only tidies a number that is already wrong.</p>
       <div class="callout"><span class="hand" aria-hidden="true">👉</span><p>Prefer <code>numeric</code> over <code>float</code> for rates and money. In Postgres <code>ROUND(buyers::float / visitors, 3)</code> fails with "function round(double precision, integer) does not exist", because the two-argument <code>ROUND</code> only takes <code>numeric</code>. <code>100.0 * a / b</code> works because the multiplication runs first and turns the left side into a decimal.</p></div>
     </div>
 
@@ -1898,7 +1925,7 @@ SELECT cardinality('{}'::text[]);                                      -- 0</cod
       <div class="cheat"><b>Count people, not events</b>COUNT(DISTINCT CASE WHEN condition THEN user_id END). Leave ELSE as NULL: ELSE 0 adds a fake user.</div>
       <div class="cheat"><b>DISTINCT keeps pairs</b>SELECT DISTINCT a, b gives one row per (a, b) pair. For one row per a, use GROUP BY a or DISTINCT ON (a).</div>
       <div class="cheat"><b>HAVING COUNT(*), not the alias</b>MySQL accepts HAVING on an alias; Postgres doesn't. Repeat the aggregate so it runs in both.</div>
-      <div class="cheat"><b>Decimal before dividing</b>int / int drops the fraction. Write a::numeric / b or 100.0 * a / b, not CAST(a / b AS numeric).</div>
+      <div class="cheat"><b>Decimal before dividing</b>int / int drops the fraction. Write a::numeric / b or 100.0 * a / b, not a / b * 100.0 or CAST(a / b AS numeric).</div>
       <div class="cheat"><b>NULLIF the denominator</b>a / NULLIF(b, 0) gives NULL instead of a division-by-zero error. Use 100.0 * a / NULLIF(b, 0) for a percentage.</div>
       <div class="cheat"><b>Bracket your ORs</b>AND runs before OR. Write (a OR b) AND c, or use IN.</div>
       <div class="cheat"><b>NOT keeps NULL out</b>NOT unknown is still unknown. Add OR col IS NULL if those rows belong.</div>
